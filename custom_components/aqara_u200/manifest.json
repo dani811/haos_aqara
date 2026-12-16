@@ -21,7 +21,7 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/dani811/haos_aqara/issues",
   "requirements": [
-    "aqara-ble==1.17.6"
+    "aqara-ble==1.18.0"
   ],
-  "version": "0.30.0"
+  "version": "0.30.1"
 }
