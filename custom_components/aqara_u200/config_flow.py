@@ -18,6 +18,7 @@ from typing import Any, override
 from urllib.error import HTTPError
 
 import voluptuous as vol
+from aqara_ble import CloudAuthManager
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.config_entries import (
     ConfigEntry,
@@ -34,6 +35,9 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -41,6 +45,7 @@ from homeassistant.helpers.selector import (
 
 from .client import (
     AUTH_CONFIG_KEYS,
+    DeviceSelectionRequiredError,
     async_fetch_ltmk,
     async_resolve_device_id,
     async_validate_cloud_auth,
@@ -122,27 +127,32 @@ def _safe_auth_error_chain(err: BaseException) -> str:
     return " <- ".join(parts)
 
 
-async def _async_auth_error(hass: HomeAssistant, data: Mapping[str, Any]) -> str | None:
-    """Validate Aqara credentials and return a sanitized flow error key."""
+def _is_server_error(err: BaseException) -> bool:
+    """Return whether the Aqara server itself failed (HTTP 5xx), not the login."""
+    current: BaseException | None = err
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, HTTPError) and current.code >= 500:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+async def _async_login(
+    hass: HomeAssistant, data: Mapping[str, Any]
+) -> tuple[CloudAuthManager | None, str | None]:
+    """Log in once; return the manager or a sanitized flow error key."""
     try:
-        await async_validate_cloud_auth(hass, data)
+        return await async_validate_cloud_auth(hass, data), None
     except Exception as err:  # noqa: BLE001 - map all library/network failures
         _LOGGER.warning(
             "Aqara cloud credential validation failed (%s)",
             _safe_auth_error_chain(err),
         )
-        return "invalid_auth" if is_invalid_auth_error(err) else "cannot_connect"
-    return None
-
-
-async def _async_resolve_device_id(
-    hass: HomeAssistant, data: Mapping[str, Any], mac: str
-) -> tuple[str | None, str | None]:
-    """Resolve the lock's device id from the account; return (device_id, error)."""
-    try:
-        return await async_resolve_device_id(hass, data, mac=mac), None
-    except Exception:  # noqa: BLE001 - no lock found / ambiguous / transient
-        return None, "no_device"
+        if is_invalid_auth_error(err):
+            return None, "invalid_auth"
+        return None, "server_error" if _is_server_error(err) else "cannot_connect"
 
 
 class AqaraU200ConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -224,26 +234,46 @@ class AqaraU200ConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(address)
                 self._abort_if_unique_id_configured()
             data[CONF_ADDRESS] = address
-            error = await _async_auth_error(self.hass, data)
+            auth, error = await _async_login(self.hass, data)
             # A device id the user typed in wins: it skips the account lookup
             # (``/dev/query``), which the Aqara cloud does not always answer.
             device_id: str | None = data.get(CONF_DEVICE_ID) or None
-            if not error and device_id is None:
-                device_id, error = await _async_resolve_device_id(
-                    self.hass, data, address
-                )
-            ltmk_hex: str | None = None
-            if not error and mode == SETUP_MODE_CLOUD_CUTTER:
+            locks: dict[str, str] = {}
+            if auth is not None and device_id is None:
                 try:
-                    assert device_id is not None
-                    ltmk = await async_fetch_ltmk(self.hass, data, device_id)
+                    device_id = await async_resolve_device_id(
+                        self.hass, auth, mac=address
+                    )
+                except DeviceSelectionRequiredError as err:
+                    locks = err.devices
+                    error = "select_device"
+                except Exception as err:  # noqa: BLE001 - none found / transient
+                    _LOGGER.warning(
+                        "Aqara device lookup failed (%s)", _safe_auth_error_chain(err)
+                    )
+                    error = "no_device"
+            ltmk_hex: str | None = None
+            if (
+                auth is not None
+                and device_id is not None
+                and mode == SETUP_MODE_CLOUD_CUTTER
+            ):
+                try:
+                    ltmk = await async_fetch_ltmk(self.hass, auth, device_id)
                     ltmk_hex = ltmk.hex()
-                except Exception:  # noqa: BLE001 - LTMK fetch failed
+                except Exception as err:  # noqa: BLE001 - LTMK fetch failed
+                    _LOGGER.warning(
+                        "Aqara lock key fetch failed (%s)", _safe_auth_error_chain(err)
+                    )
                     error = "ltmk_fetch"
             if error:
                 return self.async_show_form(
                     step_id=mode,
-                    data_schema=self._cloud_schema(manual),
+                    # Keep what was entered, except the password.
+                    data_schema=self.add_suggested_values_to_schema(
+                        self._cloud_schema(manual, locks),
+                        {k: v for k, v in user_input.items() if k != CONF_PASSWORD},
+                    ),
                     errors={"base": error},
                     description_placeholders={"name": self._discovered_name},
                 )
@@ -290,9 +320,7 @@ class AqaraU200ConfigFlow(ConfigFlow, domain=DOMAIN):
                     CONF_LTMK: ltmk_hex,
                     CONF_SETUP_MODE: SETUP_MODE_LOCAL,
                 }
-                title = (
-                    self._discovered_name if not manual else f"Aqara U200 {address}"
-                )
+                title = self._discovered_name if not manual else f"Aqara U200 {address}"
                 return self.async_create_entry(
                     title=title,
                     data=entry_data,
@@ -331,7 +359,8 @@ class AqaraU200ConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             updates = _entry_data(user_input)
             candidate = {**entry.data, **updates}
-            if error := await _async_auth_error(self.hass, candidate):
+            _, error = await _async_login(self.hass, candidate)
+            if error:
                 errors["base"] = error
             else:
                 return self.async_update_reload_and_abort(
@@ -349,13 +378,16 @@ class AqaraU200ConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     # ── schemas ──────────────────────────────────────────────────────────────
-    def _cloud_schema(self, manual: bool) -> vol.Schema:
+    def _cloud_schema(
+        self, manual: bool, locks: Mapping[str, str] | None = None
+    ) -> vol.Schema:
         """Cloud / cloud-cutter fields (address only when not discovered).
 
         ``device_id`` is optional: left blank the flow tries to auto-detect it
         from the account, but that lookup (``/dev/query``) is not always
         available, so the field lets the user paste the ``matt.<…>`` DID (visible
-        in the Aqara app) to skip auto-detection entirely.
+        in the Aqara app) to skip auto-detection entirely. ``locks`` (device id ->
+        name) turns the field into a list when the account has several locks.
         """
         fields: dict[vol.Marker, Any] = {}
         if manual:
@@ -366,7 +398,19 @@ class AqaraU200ConfigFlow(ConfigFlow, domain=DOMAIN):
         account_country = (self.hass.config.country or DEFAULT_DISTRICT).upper()
         fields[vol.Required(CONF_DISTRICT, default=account_country)] = CountrySelector()
         fields.update(_auth_schema())
-        fields[vol.Optional(CONF_DEVICE_ID)] = _NON_EMPTY_TEXT
+        fields[vol.Optional(CONF_DEVICE_ID)] = (
+            SelectSelector(
+                SelectSelectorConfig(
+                    options=[
+                        SelectOptionDict(value=device_id, label=f"{name} ({device_id})")
+                        for device_id, name in locks.items()
+                    ],
+                    custom_value=True,
+                )
+            )
+            if locks
+            else _NON_EMPTY_TEXT
+        )
         fields[vol.Required(CONF_REALTIME_STATE, default=DEFAULT_REALTIME_STATE)] = bool
         return vol.Schema(fields)
 

@@ -1,14 +1,20 @@
 """Tests for the Aqara U200 config flow: cloud / local / cloud-cutter + reauth."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
+from urllib.error import HTTPError
 
+import pytest
 from aqara_ble import CloudServiceError
 from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_USER
 from homeassistant.const import CONF_ADDRESS, CONF_PASSWORD
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.aqara_u200.client import build_cloud_auth
+from custom_components.aqara_u200.client import (
+    DeviceSelectionRequiredError,
+    async_resolve_device_id,
+    build_cloud_auth,
+)
 from custom_components.aqara_u200.config_flow import AqaraU200ConfigFlow
 from custom_components.aqara_u200.const import (
     CONF_ACCOUNT,
@@ -19,6 +25,7 @@ from custom_components.aqara_u200.const import (
     CONF_REGION,
     CONF_SETUP_MODE,
     DOMAIN,
+    U200_CLOUD_MODEL,
 )
 
 ADDRESS = "AA:BB:CC:DD:EE:FF"
@@ -256,3 +263,92 @@ async def test_reauth_upgrades_entry_missing_cloud_credentials(hass) -> None:
     assert result["reason"] == "reauth_successful"
     for key, value in auth_input.items():
         assert entry.data[key] == value
+
+
+def _account(*devices: tuple[str, str]) -> Mock:
+    """Return a logged-in account that lists (device id, model) pairs."""
+    auth = Mock()
+    auth.list_devices.return_value = [
+        {"deviceId": did, "model": model, "name": f"Name {did}"}
+        for did, model in devices
+    ]
+    auth.fetch_ltmk.return_value = bytes(32)
+    auth.resolve_device_id.side_effect = RuntimeError("no address match")
+    return auth
+
+
+async def test_lookup_finds_the_only_lock_among_other_devices(hass) -> None:
+    """One U200 next to other devices is found by model, without its address."""
+    auth = _account(("matt.hub", "lumi.gateway"), ("matt.lock", U200_CLOUD_MODEL))
+    assert await async_resolve_device_id(hass, auth, mac=ADDRESS) == "matt.lock"
+    auth.resolve_device_id.assert_not_called()
+
+
+async def test_lookup_uses_the_address_for_several_locks(hass) -> None:
+    """The address decides between locks; without a match the user has to."""
+    auth = _account(("matt.a", U200_CLOUD_MODEL), ("matt.b", U200_CLOUD_MODEL))
+    with pytest.raises(DeviceSelectionRequiredError) as err:
+        await async_resolve_device_id(hass, auth, mac=ADDRESS)
+    assert err.value.devices == {"matt.a": "Name matt.a", "matt.b": "Name matt.b"}
+
+    auth.resolve_device_id.side_effect = None
+    auth.resolve_device_id.return_value = "matt.b"
+    assert await async_resolve_device_id(hass, auth, mac=ADDRESS) == "matt.b"
+
+
+async def test_cloud_cutter_logs_in_only_once(hass) -> None:
+    """Login, lookup and key fetch share one login (Aqara mails every login)."""
+    auth = _account(("matt.lock", U200_CLOUD_MODEL))
+    with patch(
+        "custom_components.aqara_u200.client.build_cloud_auth", return_value=auth
+    ) as build:
+        result = await _flow(hass).async_step_cloud_cutter(dict(USER_INPUT))
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_DEVICE_ID] == "matt.lock"
+    build.assert_called_once()
+
+
+async def test_several_locks_are_offered_for_selection(hass) -> None:
+    """The form lists the locks, keeps the input and never returns the password."""
+    auth = _account(("matt.a", U200_CLOUD_MODEL), ("matt.b", U200_CLOUD_MODEL))
+    with patch(
+        "custom_components.aqara_u200.client.build_cloud_auth", return_value=auth
+    ):
+        result = await _flow(hass).async_step_cloud_cutter(dict(USER_INPUT))
+
+    assert result["errors"] == {"base": "select_device"}
+    fields = {
+        str(key): (key, value) for key, value in result["data_schema"].schema.items()
+    }
+    options = fields[CONF_DEVICE_ID][1].config["options"]
+    assert [option["value"] for option in options] == ["matt.a", "matt.b"]
+    assert options[0]["label"] == "Name matt.a (matt.a)"  # names may be identical
+    assert fields[CONF_ACCOUNT][0].description == {
+        "suggested_value": USER_INPUT[CONF_ACCOUNT]
+    }
+    assert not fields[CONF_PASSWORD][0].description
+
+
+async def test_server_error_is_not_reported_as_wrong_credentials(hass) -> None:
+    """HTTP 500 from Aqara points to the region instead of the credentials."""
+    error = RuntimeError("raw")
+    error.__cause__ = HTTPError("https://example.invalid", 500, "raw", None, None)
+    with patch(
+        "custom_components.aqara_u200.config_flow.async_validate_cloud_auth",
+        new=AsyncMock(side_effect=error),
+    ):
+        result = await _flow(hass).async_step_cloud(dict(USER_INPUT))
+    assert result["errors"] == {"base": "server_error"}
+
+
+async def test_failed_lookup_is_logged_without_details(hass, caplog) -> None:
+    """A failed lookup leaves a trace in the log, but no account data."""
+    auth = _account()
+    with patch(
+        "custom_components.aqara_u200.client.build_cloud_auth", return_value=auth
+    ):
+        result = await _flow(hass).async_step_cloud(dict(USER_INPUT))
+    assert result["errors"] == {"base": "no_device"}
+    assert "device lookup failed (RuntimeError)" in caplog.text
+    assert "no address match" not in caplog.text

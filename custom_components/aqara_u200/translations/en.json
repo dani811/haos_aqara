@@ -73,6 +73,8 @@
     "error": {
       "invalid_auth": "Aqara rejected these credentials.",
       "cannot_connect": "Could not validate the credentials with Aqara Cloud.",
+      "server_error": "The Aqara server answered with an error, so your password was not checked. Make sure the region fits your account (EU for European accounts) or try again later.",
+      "select_device": "There are several U200 locks on this account. Choose the right one under Device ID and enter your password again.",
       "no_device": "Could not auto-detect the lock on this account. Enter the device ID (lumi.* / matt.*) manually in the field above; you can find it in the Aqara app.",
       "invalid_ltmk": "The long-term key must be 32 bytes (64 hex characters).",
       "ltmk_fetch": "Could not fetch the lock key from the cloud. Check the account and try again."
