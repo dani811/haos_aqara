@@ -12,6 +12,8 @@ CONF_REGION = "region"
 # created before this field existed; new config flows persist the real country.
 CONF_DISTRICT = "district"
 DEFAULT_DISTRICT = "ES"
+# Model the Aqara account lists for a U200 (observed on an EU account).
+U200_CLOUD_MODEL = "aqara.matter.4447_10242"
 
 # Opt-in: keep a persistent BLE session listening for real-time state (ff62),
 # including external changes (Matter/key/keypad). Costs extra lock battery.

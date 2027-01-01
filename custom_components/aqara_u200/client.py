@@ -4,7 +4,6 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from functools import partial
 from typing import Any, Protocol
 
 from aqara_ble import (
@@ -51,6 +50,7 @@ from .const import (
     CONF_REGION,
     DEFAULT_DISTRICT,
     DEFAULT_REGION,
+    U200_CLOUD_MODEL,
 )
 from .exceptions import (
     AqaraU200AuthenticationError,
@@ -139,7 +139,9 @@ class AqaraU200Client(Protocol):
         """Read the user/credential table over BLE; None if unavailable."""
         ...
 
-    async def async_add_visitor_password(self, pin: str, group_id: int = 1) -> str | None:
+    async def async_add_visitor_password(
+        self, pin: str, group_id: int = 1
+    ) -> str | None:
         """Enrol a visitor PIN over BLE; return the lock's reply hex or None."""
         ...
 
@@ -363,33 +365,62 @@ def is_invalid_auth_error(err: BaseException) -> bool:
 
 async def async_validate_cloud_auth(
     hass: HomeAssistant, config: Mapping[str, Any]
-) -> None:
-    """Validate credentials without blocking Home Assistant's event loop."""
+) -> CloudAuthManager:
+    """Validate credentials off the event loop and return the logged-in manager.
+
+    Reuse it for the following setup calls: a new one logs in again, and Aqara
+    sends the user a mail for every login.
+    """
     auth = build_cloud_auth(config)
     await hass.async_add_executor_job(auth.build_signer)
+    return auth
+
+
+class DeviceSelectionRequiredError(Exception):
+    """The account has several U200 locks and none could be matched by address."""
+
+    def __init__(self, devices: dict[str, str]) -> None:
+        """Keep the candidates as device id -> name."""
+        super().__init__("several U200 locks on this account")
+        self.devices = devices
+
+
+def _resolve_device_id(auth: CloudAuthManager, mac: str | None) -> str:
+    """Find the lock by model first, by Bluetooth address only if that is not enough.
+
+    The library compares the address with every device on the account and skips
+    devices whose lookup fails, so one lock among other devices could be missed.
+    """
+    locks = {
+        str(device["deviceId"]): str(device.get("name") or device["deviceId"])
+        for device in auth.list_devices()
+        if device.get("deviceId") and device.get("model") == U200_CLOUD_MODEL
+    }
+    if len(locks) == 1:
+        return next(iter(locks))
+    try:
+        return auth.resolve_device_id(mac=mac)
+    except Exception as err:
+        if locks:
+            raise DeviceSelectionRequiredError(locks) from err
+        raise
 
 
 async def async_resolve_device_id(
-    hass: HomeAssistant, config: Mapping[str, Any], *, mac: str | None = None
+    hass: HomeAssistant, auth: CloudAuthManager, *, mac: str | None = None
 ) -> str:
-    """Resolve the lock's device id from the account (off the event loop).
-
-    Lets the config flow avoid asking the user for a device id: it lists the
-    account's devices and, when there is more than one, matches ``mac``.
-    """
-    auth = build_cloud_auth(config)
-    return await hass.async_add_executor_job(partial(auth.resolve_device_id, mac=mac))
+    """Resolve the lock's device id from the account (off the event loop)."""
+    return await hass.async_add_executor_job(_resolve_device_id, auth, mac)
 
 
 async def async_fetch_ltmk(
-    hass: HomeAssistant, config: Mapping[str, Any], device_id: str
+    hass: HomeAssistant, auth: CloudAuthManager, device_id: str
 ) -> bytes:
     """Fetch the account LTMK once from the cloud (cloud-cutter setup path).
 
     Runs off the event loop. Returns the 32-byte key so the entry can operate
     fully local afterwards. Raises on auth/network failure.
     """
-    auth = build_cloud_auth(config)
     return await hass.async_add_executor_job(auth.fetch_ltmk, device_id)
 
 
@@ -472,7 +503,9 @@ class AqaraU200BleClientAdapter:
         )
         return creds or None
 
-    async def async_add_visitor_password(self, pin: str, group_id: int = 1) -> str | None:
+    async def async_add_visitor_password(
+        self, pin: str, group_id: int = 1
+    ) -> str | None:
         """Enrol a visitor PIN over BLE (offline-capable).
 
         Opens one session and sends the USER-family enrol frame via the library's
@@ -898,7 +931,9 @@ class AqaraU200BleClientAdapter:
 
         response = await self._async_one_read(_writer)
         if response is None:
-            raise AqaraU200OperationError(f"Aqara U200 did not acknowledge {write.operation}")
+            raise AqaraU200OperationError(
+                f"Aqara U200 did not acknowledge {write.operation}"
+            )
 
     async def async_change_language(self, language: str) -> None:
         """Change the lock's spoken-prompt language via the cloud voice-pack OTA.
@@ -1028,9 +1063,7 @@ class AqaraU200BleClientAdapter:
                 raise AqaraU200BluetoothUnavailableError(
                     "Could not connect to Aqara U200 through Home Assistant Bluetooth"
                 ) from err
-            raise AqaraU200OperationError(
-                f"Aqara U200 {kind} enrol failed"
-            ) from err
+            raise AqaraU200OperationError(f"Aqara U200 {kind} enrol failed") from err
         finally:
             if bleak_client is not None:
                 try:

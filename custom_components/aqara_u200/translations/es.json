@@ -73,6 +73,8 @@
     "error": {
       "invalid_auth": "Aqara ha rechazado estas credenciales.",
       "cannot_connect": "No se pudieron validar las credenciales con Aqara Cloud.",
+      "server_error": "El servidor de Aqara respondió con un error, así que no se comprobó tu contraseña. Comprueba que la región corresponde a tu cuenta (EU para cuentas europeas) o inténtalo más tarde.",
+      "select_device": "Hay varias cerraduras U200 en esta cuenta. Elige la correcta en el ID del dispositivo e introduce de nuevo la contraseña.",
       "no_device": "No se pudo detectar automáticamente la cerradura en esta cuenta. Introduce el ID de dispositivo (lumi.* / matt.*) manualmente en el campo de arriba; lo encuentras en la app de Aqara.",
       "invalid_ltmk": "La clave maestra debe ser de 32 bytes (64 caracteres hex).",
       "ltmk_fetch": "No se pudo obtener la clave de la cerradura desde la nube. Revisa la cuenta e inténtalo de nuevo."
