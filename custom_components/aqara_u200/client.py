@@ -33,6 +33,8 @@ from aqara_ble import (
 from aqara_ble import (
     U200Client as ProtocolU200Client,
 )
+from aqara_ble.gatt_uuids import CONTROL_WRITE_UUID
+from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from bleak_retry_connector import (
     BleakClientWithServiceCache,
@@ -580,6 +582,40 @@ class AqaraU200BleClientAdapter:
         """
         return await self._async_operate("listen", listen_after=listen_after)
 
+    async def _async_connect(self, ble_device: BLEDevice) -> BleakClientWithServiceCache:
+        """Connect, recovering once from a stale GATT cache.
+
+        BlueZ can hold an incomplete service list for the lock: the login
+        characteristics resolve, so the handshake succeeds, but every command then
+        fails with "Characteristic … ff61 … was not found". Reconnecting alone keeps
+        using the same list, so drop it and discover the services again.
+        """
+
+        async def _connect(*, use_cache: bool) -> BleakClientWithServiceCache:
+            return await establish_connection(
+                BleakClientWithServiceCache,
+                ble_device,
+                _CONNECTION_NAME,
+                ble_device_callback=lambda: (
+                    self._bluetooth_manager.async_get_ble_device() or ble_device
+                ),
+                use_services_cache=use_cache,
+            )
+
+        client = await _connect(use_cache=True)
+        services = getattr(client, "services", None)
+        if services is None or services.get_characteristic(CONTROL_WRITE_UUID):
+            return client
+        _LOGGER.debug(
+            "Lock control service missing, rediscovering (found: %s)",
+            ", ".join(service.uuid for service in services),
+        )
+        try:
+            await client.clear_cache()
+        finally:
+            await client.disconnect()
+        return await _connect(use_cache=False)
+
     async def async_listen_realtime(
         self, on_event: Callable[[LockEvent], None], seconds: float
     ) -> None:
@@ -600,14 +636,7 @@ class AqaraU200BleClientAdapter:
             )
         bleak_client: BleakClientWithServiceCache | None = None
         try:
-            bleak_client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                _CONNECTION_NAME,
-                ble_device_callback=lambda: (
-                    self._bluetooth_manager.async_get_ble_device() or ble_device
-                ),
-            )
+            bleak_client = await self._async_connect(ble_device)
             protocol_client = ProtocolU200Client.from_gatt(
                 auth=self._auth,
                 gatt_client=bleak_client,
@@ -693,14 +722,7 @@ class AqaraU200BleClientAdapter:
             return None
         bleak_client: BleakClientWithServiceCache | None = None
         try:
-            bleak_client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                _CONNECTION_NAME,
-                ble_device_callback=lambda: (
-                    self._bluetooth_manager.async_get_ble_device() or ble_device
-                ),
-            )
+            bleak_client = await self._async_connect(ble_device)
             protocol_client = ProtocolU200Client.from_gatt(
                 auth=self._auth,
                 gatt_client=bleak_client,
@@ -978,14 +1000,7 @@ class AqaraU200BleClientAdapter:
         bleak_client: BleakClientWithServiceCache | None = None
         started = False
         try:
-            bleak_client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                _CONNECTION_NAME,
-                ble_device_callback=lambda: (
-                    self._bluetooth_manager.async_get_ble_device() or ble_device
-                ),
-            )
+            bleak_client = await self._async_connect(ble_device)
             protocol_client = ProtocolU200Client.from_gatt(
                 auth=self._auth,
                 gatt_client=bleak_client,
@@ -1051,14 +1066,7 @@ class AqaraU200BleClientAdapter:
         bleak_client: BleakClientWithServiceCache | None = None
         started = False
         try:
-            bleak_client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                _CONNECTION_NAME,
-                ble_device_callback=lambda: (
-                    self._bluetooth_manager.async_get_ble_device() or ble_device
-                ),
-            )
+            bleak_client = await self._async_connect(ble_device)
             protocol_client = ProtocolU200Client.from_gatt(
                 auth=self._auth,
                 gatt_client=bleak_client,
@@ -1119,14 +1127,7 @@ class AqaraU200BleClientAdapter:
         operation_started = False
         observed_locked: bool | None = None
         try:
-            bleak_client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                _CONNECTION_NAME,
-                ble_device_callback=lambda: (
-                    self._bluetooth_manager.async_get_ble_device() or ble_device
-                ),
-            )
+            bleak_client = await self._async_connect(ble_device)
             protocol_client = ProtocolU200Client.from_gatt(
                 auth=self._auth,
                 gatt_client=bleak_client,

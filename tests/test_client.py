@@ -1,7 +1,7 @@
 """Tests for the protocol-independent client boundary and real BLE adapter."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import pytest
 from aqara_ble import (
@@ -12,6 +12,7 @@ from aqara_ble import (
     U200ClientError,
     UserCredential,
 )
+from aqara_ble.gatt_uuids import CONTROL_WRITE_UUID
 from bleak_retry_connector import BleakConnectionError
 
 from custom_components.aqara_u200.client import AqaraU200BleClientAdapter
@@ -978,3 +979,61 @@ async def test_read_front_connection_returns_presence() -> None:
 
     assert present is True
     protocol_client.read_front_connection.assert_awaited_once_with()
+
+
+def _services(*characteristics: str) -> MagicMock:
+    services = MagicMock()
+    services.get_characteristic.side_effect = lambda uuid: (
+        object() if uuid in characteristics else None
+    )
+    services.__iter__.return_value = iter([SimpleNamespace(uuid="fcb9")])
+    return services
+
+
+async def _read_status_over(*connections: SimpleNamespace) -> tuple[object, AsyncMock]:
+    manager = Mock()
+    manager.async_get_ble_device.return_value = object()
+    protocol_client = SimpleNamespace(
+        read_lock_status=AsyncMock(return_value=SimpleNamespace(locked=True))
+    )
+    with (
+        patch(
+            "custom_components.aqara_u200.client.establish_connection",
+            new=AsyncMock(side_effect=connections),
+        ) as connect,
+        patch(
+            "custom_components.aqara_u200.client.ProtocolU200Client.from_gatt",
+            return_value=protocol_client,
+        ) as from_gatt,
+    ):
+        assert await _adapter(manager).async_read_lock_status() is True
+    return from_gatt.call_args.kwargs["gatt_client"], connect
+
+
+async def test_stale_gatt_cache_is_dropped_and_rediscovered() -> None:
+    """A cached service list without the control channel must not be reused."""
+    stale = SimpleNamespace(
+        services=_services(), clear_cache=AsyncMock(), disconnect=AsyncMock()
+    )
+    fresh = SimpleNamespace(
+        services=_services(CONTROL_WRITE_UUID), disconnect=AsyncMock()
+    )
+    used, connect = await _read_status_over(stale, fresh)
+    assert used is fresh
+    stale.clear_cache.assert_awaited_once_with()
+    stale.disconnect.assert_awaited_once_with()
+    fresh.disconnect.assert_awaited_once_with()
+    assert [c.kwargs["use_services_cache"] for c in connect.await_args_list] == [
+        True,
+        False,
+    ]
+
+
+async def test_complete_gatt_cache_is_kept() -> None:
+    """The usual connection is used as is."""
+    good = SimpleNamespace(
+        services=_services(CONTROL_WRITE_UUID), disconnect=AsyncMock()
+    )
+    used, connect = await _read_status_over(good)
+    assert used is good
+    assert connect.await_count == 1
