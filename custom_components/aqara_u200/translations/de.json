@@ -1,0 +1,261 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Aqara U200 einrichten",
+        "description": "Wähle, wie dieses Schloss verbunden wird.",
+        "menu_options": {
+          "cloud": "Cloud (Aqara-Konto + Passwort)",
+          "local": "Lokal (ohne Cloud; Schlüssel des Schlosses einfügen)",
+          "cloud_cutter": "Einmal Cloud, dann lokal (Schlüssel abrufen, danach ohne Cloud)"
+        }
+      },
+      "confirm": {
+        "title": "Aqara U200 einrichten",
+        "description": "Wähle, wie dieses Schloss verbunden wird.",
+        "menu_options": {
+          "cloud": "Cloud (Aqara-Konto + Passwort)",
+          "local": "Lokal (ohne Cloud; Schlüssel des Schlosses einfügen)",
+          "cloud_cutter": "Einmal Cloud, dann lokal (Schlüssel abrufen, danach ohne Cloud)"
+        }
+      },
+      "cloud": {
+        "title": "Aqara U200 – Cloud",
+        "description": "Die Integration meldet sich für jede Bluetooth-Sitzung über die Aqara-Cloud an. In den Optionen kannst du später auf den Offline-Modus (ohne Cloud) umstellen.",
+        "data": {
+          "address": "Bluetooth-Adresse",
+          "region": "Aqara-Region",
+          "district": "Land des Aqara-Kontos",
+          "account": "Aqara-Konto (E-Mail oder Telefon)",
+          "password": "Aqara-Passwort",
+          "device_id": "Geräte-ID (optional)",
+          "realtime_state": "Echtzeitstatus über BLE (braucht mehr Akku am Schloss)"
+        },
+        "data_description": {
+          "device_id": "Leer lassen, um sie automatisch zu ermitteln. Klappt das nicht, füge die Geräte-ID (lumi.* / matt.*) aus der Aqara-App ein."
+        }
+      },
+      "cloud_cutter": {
+        "title": "Aqara U200 – Einmal Cloud, dann lokal",
+        "description": "Dein Konto wird jetzt EINMAL verwendet, um die Geräte-ID und den Langzeitschlüssel des Schlosses abzurufen. Danach arbeitet die Integration vollständig über Bluetooth, ohne weitere Cloud-Aufrufe.",
+        "data": {
+          "address": "Bluetooth-Adresse",
+          "region": "Aqara-Region",
+          "district": "Land des Aqara-Kontos",
+          "account": "Aqara-Konto (E-Mail oder Telefon)",
+          "password": "Aqara-Passwort",
+          "device_id": "Geräte-ID (optional)",
+          "realtime_state": "Echtzeitstatus über BLE (braucht mehr Akku am Schloss)"
+        },
+        "data_description": {
+          "device_id": "Leer lassen, um sie automatisch zu ermitteln. Klappt das nicht, füge die Geräte-ID (lumi.* / matt.*) aus der Aqara-App ein."
+        }
+      },
+      "local": {
+        "title": "Aqara U200 – Lokal",
+        "description": "Vollständig offline: Es wird kein Aqara-Konto verwendet. Gib die Bluetooth-Adresse des Schlosses, seine Aqara-Geräte-ID und seinen 32 Byte langen Langzeitschlüssel (LTMK) als Hex-Wert ein. Wie du den LTMK erhältst, steht in der Dokumentation.",
+        "data": {
+          "address": "Bluetooth-Adresse",
+          "device_id": "Aqara-Geräte-ID (lumi.* / matt.*)",
+          "ltmk": "Langzeitschlüssel (LTMK), 64 Hex-Zeichen",
+          "realtime_state": "Echtzeitstatus über BLE (braucht mehr Akku am Schloss)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Aqara-Konto erneut anmelden",
+        "description": "Gib dein Aqara-Konto und dein Passwort ein.",
+        "data": {
+          "account": "Aqara-Konto (E-Mail oder Telefon)",
+          "password": "Aqara-Passwort"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Aqara hat diese Zugangsdaten abgelehnt.",
+      "cannot_connect": "Die Zugangsdaten konnten nicht bei der Aqara-Cloud geprüft werden.",
+      "no_device": "Das Schloss konnte in diesem Konto nicht automatisch ermittelt werden. Gib die Geräte-ID (lumi.* / matt.*) oben im Feld von Hand ein; du findest sie in der Aqara-App.",
+      "invalid_ltmk": "Der Langzeitschlüssel muss 32 Byte lang sein (64 Hex-Zeichen).",
+      "ltmk_fetch": "Der Schlüssel des Schlosses konnte nicht aus der Cloud abgerufen werden. Prüfe das Konto und versuche es erneut."
+    },
+    "abort": {
+      "already_configured": "Dieses Schloss ist bereits eingerichtet.",
+      "discovery_info_missing": "Die Daten der Bluetooth-Erkennung sind nicht mehr verfügbar.",
+      "reauth_successful": "Die Aqara-Zugangsdaten wurden aktualisiert."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "connectivity": {
+        "name": "Verbindung"
+      },
+      "assist_turn": {
+        "name": "Drehhilfe"
+      },
+      "pull_spring": {
+        "name": "Türfallenfunktion"
+      }
+    },
+    "sensor": {
+      "battery": {
+        "name": "Batterie"
+      },
+      "keypad_battery": {
+        "name": "Keypad-Batterie"
+      },
+      "rssi": {
+        "name": "Signalstärke"
+      },
+      "door_type": {
+        "name": "Türschlosstyp",
+        "state": {
+          "eu": "EU",
+          "uk": "UK",
+          "us": "US"
+        }
+      },
+      "pull_spring_retraction": {
+        "name": "Rückzugszeit der Türfalle"
+      },
+      "system_volume": {
+        "name": "Systemlautstärke"
+      },
+      "language": {
+        "name": "Sprache",
+        "state": {
+          "es": "Spanisch",
+          "en": "Englisch",
+          "fr": "Französisch",
+          "de": "Deutsch",
+          "it": "Italienisch",
+          "pt": "Portugiesisch"
+        }
+      },
+      "credentials": {
+        "name": "Zugangsmittel"
+      }
+    },
+    "button": {
+      "refresh": {
+        "name": "Über Bluetooth aktualisieren"
+      },
+      "refresh_battery": {
+        "name": "Batteriestände aktualisieren"
+      },
+      "enable_auxiliary_locking_on_close": {
+        "name": "Automatisches Verriegeln beim Schließen einschalten"
+      },
+      "enable_auxiliary_locking_relock": {
+        "name": "Sicherheitsverriegelung einschalten"
+      }
+    },
+    "select": {
+      "alert_volume": {
+        "name": "Hinweislautstärke",
+        "state": {
+          "high": "Hoch",
+          "medium": "Mittel",
+          "low": "Niedrig",
+          "silent": "Stumm"
+        }
+      },
+      "alarm_volume": {
+        "name": "Alarmlautstärke (Sirene)",
+        "state": {
+          "normal": "Normal",
+          "silent": "Stumm"
+        }
+      },
+      "language": {
+        "name": "Sprache",
+        "state": {
+          "es": "Spanisch",
+          "en": "Englisch",
+          "fr": "Französisch",
+          "de": "Deutsch",
+          "it": "Italienisch",
+          "pt": "Portugiesisch"
+        }
+      }
+    },
+    "number": {
+      "alert_delay": {
+        "name": "Verzögerung des Alarms bei offener Tür"
+      },
+      "verify_fail_time": {
+        "name": "Sperrdauer des Keypads"
+      },
+      "auto_lockup_relock_delay": {
+        "name": "Verzögerung der Sicherheitsverriegelung"
+      },
+      "auto_lock_on_close_delay": {
+        "name": "Verzögerung beim Verriegeln nach dem Schließen"
+      }
+    },
+    "switch": {
+      "assist_turn": {
+        "name": "Drehhilfe"
+      },
+      "auxiliary_close_to_lock": {
+        "name": "Automatisch verriegeln beim Schließen"
+      },
+      "auxiliary_resume_lock": {
+        "name": "Sicherheitsverriegelung"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Optionen für Aqara U200",
+        "description": "**Echtzeitstatus über BLE** hält eine Bluetooth-Verbindung offen, damit die Meldungen des Schlosses (auf/zu und mehr) sofort ankommen. So siehst du ohne Abfragen, wenn per Keypad, Schlüssel oder von Hand geöffnet wird. **Abfrage im Hintergrund (Stunden)** liest Batterie und Einstellungen regelmäßig: 0 = aus (nur bei Bedarf über die Aktualisieren-Taste). **Offline-Modus** ruft den Schlüssel des Schlosses einmal beim Start ab und nutzt Bluetooth danach ohne Cloud-Aufruf pro Vorgang (der Schlüssel bleibt nur im Arbeitsspeicher; schlägt der Abruf fehl, wird wieder die Cloud verwendet). **Schalter zum Wecken des Keypads** (optional) ist ein Schalter (z. B. ein Fingerbot am Keypad), den die Integration betätigt, um das schlafende Keypad für Zugangsmittel und Einstellungen zu wecken. Jede Bluetooth-Abfrage kostet etwas Akku am Schloss und bei einem gemeinsam genutzten Proxy (z. B. ESPHome) einen Verbindungsplatz. Lass die Abfrage aus oder wähle einen langen Abstand, wenn das eine Rolle spielt. **Auslöser für die Keypad-Batterie** (optional) ist eine beliebige Entität, die das Aufsperren oder Öffnen der Tür anzeigt: ein Schloss aus einer anderen Integration oder ein Türkontakt. Die Integration liest dann die Batteriestände, solange das Keypad noch wach ist, denn nur dann meldet das Schloss auch die Batterie des Keypads. Dafür ist keine dauerhafte Verbindung nötig, und nach einem gelesenen Keypad-Wert pausiert sie 24 Stunden.",
+        "data": {
+          "realtime_state": "Echtzeitstatus über BLE (sofortige Meldungen; eine dauerhafte Verbindung)",
+          "poll_hours": "Abfrage im Hintergrund alle N Stunden (0 = aus / nur bei Bedarf)",
+          "offline_mode": "Offline-Modus (Bluetooth nach dem Start ohne Cloud)",
+          "keypad_wake_switch": "Schalter zum Wecken des Keypads (Fingerbot; optional)",
+          "unlock_entity": "Auslöser für die Keypad-Batterie (Schloss oder Türkontakt; optional)"
+        }
+      }
+    }
+  },
+  "services": {
+    "add_visitor_password": {
+      "name": "Besucher-PIN hinzufügen",
+      "description": "Legt über Bluetooth eine Besucher-PIN auf dem Aqara U200 an (auch offline möglich). Das Keypad muss wach sein.",
+      "fields": {
+        "pin": {
+          "name": "PIN",
+          "description": "Die Besucher-PIN: eine gerade Anzahl von Ziffern (z. B. 6 oder 8)."
+        },
+        "group_id": {
+          "name": "Gruppe",
+          "description": "ID der Gruppe der Zugangsmittel (für Fortgeschrittene; bei 1 belassen)."
+        }
+      }
+    },
+    "delete_user": {
+      "name": "Zugangsmittel löschen",
+      "description": "Löscht ein Zugangsmittel (und seinen Benutzer) über Bluetooth vom Aqara U200. Das Keypad muss wach sein: Die Integration weckt es vorher (oder bittet dich darum) und bricht mit einem Fehler ab, wenn es weiter schläft.",
+      "fields": {
+        "user_id": {
+          "name": "Benutzer-ID",
+          "description": "Die Benutzer-ID des Schlosses, wie sie der Sensor für Zugangsmittel oder die Aqara-Cloud anzeigt (eine 32-Bit-Zahl)."
+        }
+      }
+    },
+    "enrol_credential": {
+      "name": "Fingerabdruck/NFC anlernen (experimentell)",
+      "description": "EXPERIMENTELL, interaktiv. Startet das Anlernen eines Fingerabdrucks oder einer NFC-Karte über Bluetooth. Das Keypad muss wach sein, und du musst den Finger selbst (mehrmals) auflegen oder die Karte an den Sensor halten. Währenddessen werden Ereignisse vom Typ aqara_u200_enrol_progress ausgelöst. Noch nicht vollständig erprobt.",
+      "fields": {
+        "user_group_id": {
+          "name": "Benutzergruppen-ID",
+          "description": "Die ID des Benutzers (der Gruppe), dem das Zugangsmittel zugeordnet wird (0–255)."
+        },
+        "kind": {
+          "name": "Art des Zugangsmittels",
+          "description": "Was angelernt werden soll (Admin-Varianten geben Administratorrechte)."
+        }
+      }
+    }
+  }
+}
