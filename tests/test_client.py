@@ -13,6 +13,7 @@ from aqara_ble import (
     UserCredential,
 )
 from aqara_ble.gatt_uuids import CONTROL_WRITE_UUID
+from bleak.exc import BleakError
 from bleak_retry_connector import BleakConnectionError
 
 from custom_components.aqara_u200.client import AqaraU200BleClientAdapter
@@ -1027,6 +1028,24 @@ async def test_stale_gatt_cache_is_dropped_and_rediscovered() -> None:
         True,
         False,
     ]
+
+
+@pytest.mark.parametrize("failing", ["lookup", "disconnect"])
+async def test_rediscovery_survives_a_failing_stale_connection(failing: str) -> None:
+    """Neither an ambiguous lookup nor a dropped link may stop the recovery."""
+    stale = SimpleNamespace(
+        services=_services(), clear_cache=AsyncMock(), disconnect=AsyncMock()
+    )
+    if failing == "lookup":
+        stale.services.get_characteristic.side_effect = BleakError("multiple")
+    else:
+        stale.disconnect.side_effect = BleakError("already gone")
+    fresh = SimpleNamespace(
+        services=_services(CONTROL_WRITE_UUID), disconnect=AsyncMock()
+    )
+    used, _connect = await _read_status_over(stale, fresh)
+    assert used is fresh
+    stale.disconnect.assert_awaited_once_with()
 
 
 async def test_complete_gatt_cache_is_kept() -> None:

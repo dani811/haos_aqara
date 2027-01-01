@@ -1,6 +1,7 @@
 """Protocol-independent client boundary and real Aqara U200 adapter."""
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -603,17 +604,27 @@ class AqaraU200BleClientAdapter:
             )
 
         client = await _connect(use_cache=True)
-        services = getattr(client, "services", None)
-        if services is None or services.get_characteristic(CONTROL_WRITE_UUID):
-            return client
-        _LOGGER.debug(
-            "Lock control service missing, rediscovering (found: %s)",
-            ", ".join(service.uuid for service in services),
-        )
+        keep = False
         try:
+            services = getattr(client, "services", None)
+            keep = services is None or bool(
+                services.get_characteristic(CONTROL_WRITE_UUID)
+            )
+            if keep:
+                return client
+            _LOGGER.debug(
+                "Lock control service missing, rediscovering (found: %s)",
+                ", ".join(service.uuid for service in services),
+            )
             await client.clear_cache()
+        except BleakError as err:
+            _LOGGER.debug("Lock service inspection failed: %s", err)
         finally:
-            await client.disconnect()
+            if not keep:
+                # Best effort: clearing the cache may already have dropped the link.
+                with contextlib.suppress(Exception):
+                    async with asyncio.timeout(_DISCONNECT_TIMEOUT):
+                        await client.disconnect()
         return await _connect(use_cache=False)
 
     async def async_listen_realtime(
