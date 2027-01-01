@@ -58,6 +58,7 @@ from .const import (
     CONF_REALTIME_STATE,
     CONF_REGION,
     CONF_SETUP_MODE,
+    CONF_UNLOCK_ENTITY,
     DEFAULT_DISTRICT,
     DEFAULT_KEYPAD_WAKE_SWITCH,
     DEFAULT_OFFLINE_MODE,
@@ -418,4 +419,10 @@ class AqaraU200OptionsFlow(OptionsFlow):
                 description={"suggested_value": wake_switch or None},
             )
         ] = EntitySelector(EntitySelectorConfig(domain="switch"))
+        schema[
+            vol.Optional(
+                CONF_UNLOCK_ENTITY,
+                description={"suggested_value": options.get(CONF_UNLOCK_ENTITY)},
+            )
+        ] = EntitySelector(EntitySelectorConfig(domain="lock"))
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))

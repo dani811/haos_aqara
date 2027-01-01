@@ -1,6 +1,7 @@
 """Sensor platform for Aqara U200 (BLE signal strength)."""
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorStateClass,
@@ -32,6 +33,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             AqaraU200Battery(entry, coordinator),
+            AqaraU200KeypadBattery(entry, coordinator),
             AqaraU200Rssi(entry, coordinator),
             AqaraU200DoorType(entry, coordinator),
             AqaraU200PullSpringRetraction(entry, coordinator),
@@ -194,6 +196,37 @@ class AqaraU200Battery(CoordinatorEntity[AqaraU200Coordinator], SensorEntity):
     def native_value(self) -> int | None:
         """Return the battery percentage (None until the first BLE read)."""
         return self.coordinator.data.battery_percent
+
+
+class AqaraU200KeypadBattery(_AqaraU200SensorBase, RestoreSensor):
+    """The keypad's own battery charge (AAA cells), read over BLE.
+
+    The lock only reports it while the keypad is awake, so the last known level is
+    kept between reads and restored after a restart.
+    """
+
+    _attr_translation_key = "keypad_battery"
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: AqaraU200ConfigEntry, coordinator: AqaraU200Coordinator) -> None:
+        """Initialize the keypad battery sensor."""
+        super().__init__(entry, coordinator, "keypad_battery")
+        self._restored: int | None = None
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last known level."""
+        await super().async_added_to_hass()
+        last = await self.async_get_last_sensor_data()
+        if last is not None and isinstance(last.native_value, int):
+            self._restored = last.native_value
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the last known keypad battery percentage."""
+        value = self.coordinator.data.keypad_battery_percent
+        return value if value is not None else self._restored
 
 
 class AqaraU200Rssi(CoordinatorEntity[AqaraU200Coordinator], SensorEntity):

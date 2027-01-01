@@ -102,6 +102,18 @@ PRESENCE_POLL_SECONDS = 3.0
 CONF_KEYPAD_WAKE_SWITCH = "keypad_wake_switch"
 DEFAULT_KEYPAD_WAKE_SWITCH = ""
 
+#: Optional: another ``lock`` entity of the same physical lock (e.g. the one from
+#: Matter). When it reports an unlock, the coordinator reads the battery levels right
+#: away: an unlock at the keypad leaves the panel awake for ~45 s, the only time the
+#: lock reports the keypad's own battery.
+CONF_UNLOCK_ENTITY = "unlock_entity"
+#: Once an unlock-triggered read delivered the keypad level, skip further ones for
+#: this long. The level changes over months and every read costs lock battery.
+KEYPAD_BATTERY_MIN_INTERVAL_SECONDS = 12 * 3600
+#: With the real-time listen on, the other entity can be faster than the lock's own
+#: unlock push. Give that push this long before the read interrupts the listen.
+UNLOCK_PUSH_GRACE_SECONDS = 3.0
+
 #: Fingerprint/NFC enrolment (experimental). The enrol is interactive/physical:
 #: the front-panel sensor must be awake and the person presents the finger (several
 #: times) or taps the card. The coordinator fires this event on the HA bus for each

@@ -110,6 +110,7 @@ switch** in the integration options or attach the bundled blueprint to it.
 - **Real-time BLE state** — hold one Bluetooth connection open so the lock's own push reports (open/close, key/keypad/manual) arrive instantly, no polling. Costs a little lock battery.
 - **Background poll (hours)** — periodically read battery + settings. `0` = off (on-demand only, via the Refresh button).
 - **Keypad wake switch** — optional. A `switch` (e.g. a fingerbot on the keypad) the integration turns on to wake the sleeping front panel for a presence-gated operation. Leave empty to rely on the bundled blueprint or a manual touch.
+- **Unlock entity** — optional. Another `lock` entity of the same lock (e.g. from Matter). When it reports an unlock, the integration reads the battery levels while the keypad is still awake, which is the only time the lock reports the keypad's own battery. Once the keypad level was read, further unlocks are skipped for 12 h. With real-time BLE state on, such a read interrupts the live connection for about a minute, like any other read.
 
 ### Services (target the lock entity)
 
@@ -122,12 +123,12 @@ switch** in the integration options or attach the bundled blueprint to it.
 ## Entities
 
 - **Lock** — confirmed lock/unlock (state is not optimistic).
-- **Sensors** — battery, signal strength, door type, pull-spring retraction, system volume, language, **credentials** (count + per-type breakdown; the lock never exposes PIN plaintext).
+- **Sensors** — battery, **keypad battery** (the front panel's own AAA cells; the lock reports it only while the keypad is awake, so the last level is kept in between), signal strength, door type, pull-spring retraction, system volume, language, **credentials** (count + per-type breakdown; the lock never exposes PIN plaintext).
 - **Binary sensors** — connectivity, turn-assist, pull-spring.
 - **Selects** — alert volume, alarm volume, language.
 - **Switches** — turn assist, auto-lock on close, security re-lock (bidirectional, with real read-back; the two auxiliary toggles share one wire mask and are written read-modify-write).
 - **Numbers** — open-door alarm delay, keypad-lockout duration, the two auto-lock delays.
-- **Buttons** — Refresh over Bluetooth, enable auto-lock-on-close, enable security re-lock.
+- **Buttons** — Refresh over Bluetooth, refresh battery levels (battery only, right away; touch the keypad first to get its level too), enable auto-lock-on-close, enable security re-lock.
 
 ---
 

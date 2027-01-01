@@ -18,6 +18,7 @@ from .const import (
     CONF_OFFLINE_MODE,
     CONF_POLL_HOURS,
     CONF_REALTIME_STATE,
+    CONF_UNLOCK_ENTITY,
     CONF_REGION,
     DEFAULT_OFFLINE_MODE,
     DEFAULT_POLL_HOURS,
@@ -116,6 +117,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AqaraU200ConfigEntry) ->
     # user presses Refresh. Fire-and-forget — a full rotation takes minutes
     # (see REFRESH_GAP_SECONDS), so it must not block entry setup.
     coordinator.async_start_initial_sync()
+
+    # Opt-in: read the battery levels when another entity of this lock (e.g. Matter)
+    # reports an unlock, while the keypad is still awake.
+    if unlock_entity := entry.options.get(CONF_UNLOCK_ENTITY):
+        entry.async_on_unload(coordinator.async_track_unlock_entity(unlock_entity))
 
     # Opt-in real-time BLE state (persistent listen). Off by default.
     entry.async_on_unload(coordinator.async_stop_realtime)

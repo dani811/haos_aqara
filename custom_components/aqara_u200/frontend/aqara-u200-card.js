@@ -272,12 +272,17 @@ class AqaraU200Card extends HTMLElement {
     // 1. full websocket registry
     if (this._registry && lockDeviceId) {
       const suffix = `_${def.key}`;
-      const hit = this._registry.find(
-        (e) =>
-          e.device_id === lockDeviceId &&
-          (e.translation_key === def.key ||
-            (e.unique_id && String(e.unique_id).toLowerCase().endsWith(suffix))),
+      const siblings = this._registry.filter(
+        (e) => e.device_id === lockDeviceId && e.entity_id.startsWith(`${def.domain}.`),
       );
+      // Exact translation_key first, then the exact `<address>_<key>` unique_id. A
+      // bare suffix match is ambiguous: `_battery` also ends `_keypad_battery`.
+      const hit =
+        siblings.find((e) => e.translation_key === def.key) ??
+        siblings.find((e) => {
+          const id = String(e.unique_id ?? "").toLowerCase();
+          return id.endsWith(suffix) && !id.slice(0, -suffix.length).includes("_");
+        });
       if (hit) return hit.entity_id;
     }
     // 2. display registry fast path

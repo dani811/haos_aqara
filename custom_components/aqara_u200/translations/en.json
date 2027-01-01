@@ -99,6 +99,9 @@
       "battery": {
         "name": "Battery"
       },
+      "keypad_battery": {
+        "name": "Keypad battery"
+      },
       "rssi": {
         "name": "Signal strength"
       },
@@ -134,6 +137,9 @@
     "button": {
       "refresh": {
         "name": "Refresh over Bluetooth"
+      },
+      "refresh_battery": {
+        "name": "Refresh battery levels"
       },
       "enable_auxiliary_locking_on_close": {
         "name": "Enable auto-lock on door close"
@@ -201,12 +207,13 @@
     "step": {
       "init": {
         "title": "Aqara U200 options",
-        "description": "**Real-time BLE state** holds one Bluetooth connection open so the lock's own push reports (open/close, and more) arrive instantly — the BLE-native way to see keypad/key/manual opens, no polling. **Background poll (hours)** reads battery + settings periodically: 0 = off (on-demand only, via the Refresh button). **Offline mode** fetches the lock's key once at startup and then runs the Bluetooth channel without a per-operation cloud call (the key is kept only in memory; it falls back to the cloud if the fetch fails). **Keypad wake switch** (optional) is a switch (e.g. a fingerbot on the keypad) the integration presses to wake the sleeping front panel for credential/setting operations. Every Bluetooth read costs a little lock battery and, on a shared proxy (e.g. ESPHome), a connection slot — keep the poll off or long if that matters.",
+        "description": "**Real-time BLE state** holds one Bluetooth connection open so the lock's own push reports (open/close, and more) arrive instantly — the BLE-native way to see keypad/key/manual opens, no polling. **Background poll (hours)** reads battery + settings periodically: 0 = off (on-demand only, via the Refresh button). **Offline mode** fetches the lock's key once at startup and then runs the Bluetooth channel without a per-operation cloud call (the key is kept only in memory; it falls back to the cloud if the fetch fails). **Keypad wake switch** (optional) is a switch (e.g. a fingerbot on the keypad) the integration presses to wake the sleeping front panel for credential/setting operations. Every Bluetooth read costs a little lock battery and, on a shared proxy (e.g. ESPHome), a connection slot — keep the poll off or long if that matters. **Unlock entity** (optional) is another lock entity of the same lock, e.g. from Matter: when it is unlocked at the keypad, the integration reads the battery levels while the keypad is still awake, the only time the lock reports the keypad's own battery.",
         "data": {
           "realtime_state": "Real-time BLE state (push events; one held connection)",
           "poll_hours": "Background poll every N hours (0 = off / on-demand)",
           "offline_mode": "Offline mode (cloud-cut Bluetooth after startup)",
-          "keypad_wake_switch": "Keypad wake switch (fingerbot; optional, auto-wakes the keypad)"
+          "keypad_wake_switch": "Keypad wake switch (fingerbot; optional, auto-wakes the keypad)",
+          "unlock_entity": "Lock entity that reports unlocks (e.g. from Matter; optional, updates the keypad battery)"
         }
       }
     }
