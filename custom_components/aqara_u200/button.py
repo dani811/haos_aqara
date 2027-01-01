@@ -27,6 +27,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             AqaraU200Refresh(entry, coordinator),
+            AqaraU200RefreshBattery(entry, coordinator),
             AqaraU200EnableAction(
                 entry,
                 coordinator,
@@ -76,6 +77,42 @@ class AqaraU200Refresh(CoordinatorEntity[AqaraU200Coordinator], ButtonEntity):
             self.coordinator.hass,
             self.coordinator.async_refresh_all(),
             f"{DOMAIN}_refresh_button",
+        )
+
+
+class AqaraU200RefreshBattery(CoordinatorEntity[AqaraU200Coordinator], ButtonEntity):
+    """Read only the lock and keypad battery levels over BLE, right away.
+
+    The lock reports the keypad's level only while the keypad is awake, so touch the
+    keypad first to get both.
+    """
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "refresh_battery"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(
+        self,
+        entry: AqaraU200ConfigEntry,
+        coordinator: AqaraU200Coordinator,
+    ) -> None:
+        """Initialize the battery refresh button."""
+        super().__init__(coordinator)
+        address = entry.runtime_data.address
+        self._attr_unique_id = f"{address}_refresh_battery"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, address)},
+            manufacturer="Aqara",
+            model="U200",
+            name=entry.title,
+        )
+
+    async def async_press(self) -> None:
+        """Read the battery levels once (runs in the background)."""
+        self.coordinator.config_entry.async_create_background_task(
+            self.coordinator.hass,
+            self.coordinator.async_refresh_battery(),
+            f"{DOMAIN}_refresh_battery_button",
         )
 
 

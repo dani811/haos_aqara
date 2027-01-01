@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.aqara_u200.bluetooth import AqaraU200BluetoothState
+from custom_components.aqara_u200.client import BatteryLevels
 from custom_components.aqara_u200.const import (
     CONF_KEYPAD_WAKE_SWITCH,
     DOMAIN,
@@ -192,8 +193,8 @@ class FullReadClient:
     async def async_read_lock_status(self) -> bool | None:
         return True
 
-    async def async_read_battery(self) -> int | None:
-        return 88
+    async def async_read_battery(self) -> BatteryLevels | None:
+        return BatteryLevels(lock=88, keypad=93)
 
     async def async_read_door_type(self) -> str | None:
         return "eu"
@@ -263,6 +264,7 @@ async def test_initial_sync_reads_everything_on_setup(hass) -> None:
 
     assert coordinator.data.is_locked is True
     assert coordinator.data.battery_percent == 88
+    assert coordinator.data.keypad_battery_percent == 93
     assert coordinator.data.door_type == "eu"
     assert coordinator.data.assist_turn is False
     assert coordinator.data.pull_spring_enabled is True

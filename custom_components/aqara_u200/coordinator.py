@@ -3,19 +3,33 @@
 import asyncio
 import contextlib
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.components.lock import LockState
+from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.core import (
+    CALLBACK_TYPE,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from aqara_ble import LockEvent
 
 from .bluetooth import AqaraU200BluetoothManager, AqaraU200BluetoothState
-from .client import AqaraU200Client, LockSettings
+from .client import (
+    AqaraU200Client,
+    BatteryLevels,
+    LockSettings,
+    decode_battery_levels,
+)
 from .const import (
     BATTERY_INITIAL_DELAY_SECONDS,
     CONF_KEYPAD_WAKE_SWITCH,
@@ -23,6 +37,7 @@ from .const import (
     DATA_PRESENCE_WINDOW_SECONDS,
     DEFAULT_POLL_HOURS,
     DOMAIN,
+    KEYPAD_BATTERY_MIN_INTERVAL_SECONDS,
     ENROL_TIMEOUT_SECONDS,
     EVENT_ENROL_PROGRESS,
     EVENT_KEYPAD_PRESS_REQUIRED,
@@ -31,6 +46,7 @@ from .const import (
     REALTIME_GAP_SECONDS,
     REALTIME_SESSION_SECONDS,
     REFRESH_GAP_SECONDS,
+    UNLOCK_PUSH_GRACE_SECONDS,
     ROTATION_FILL_SECONDS,
     ROTATION_POLL_SECONDS,
 )
@@ -65,6 +81,9 @@ class AqaraU200RuntimeSnapshot:
     is_locked: bool | None = None
     #: Battery charge percentage read over BLE (None until the first read).
     battery_percent: int | None = None
+    #: Keypad (AAA) charge percentage. The lock only reports it while the keypad is
+    #: awake, so the last value is kept until the next read that carries one.
+    keypad_battery_percent: int | None = None
     #: Static feature settings read over BLE (None fields until first read).
     door_type: str | None = None
     assist_turn: bool | None = None
@@ -122,6 +141,12 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
         self._last_error_type: str | None = None
         self._is_locked: bool | None = None
         self._battery_percent: int | None = None
+        self._keypad_battery_percent: int | None = None
+        self._keypad_battery_read_at: float | None = None
+        self._unlock_read_running = False
+        #: Reads and actuations waiting for (or holding) the operation lock; the
+        #: real-time loop yields to them.
+        self._foreground_operations = 0
         self._settings = LockSettings()
         self._credential_count: int | None = None
         self._credentials_by_type: tuple[tuple[str, int], ...] | None = None
@@ -177,12 +202,14 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
         if event.locked is not None and event.locked != self._is_locked:
             self._is_locked = event.locked
             changed = True
-        if (
-            event.battery_percent is not None
-            and event.battery_percent != self._battery_percent
-        ):
-            self._battery_percent = event.battery_percent
-            changed = True
+        # aqara-ble reads a pushed level from the END of the frame, which is the
+        # keypad's block while the keypad is awake. Decode the frame here, whatever the
+        # library made of it, so the keypad level never lands on the lock's sensor.
+        levels = decode_battery_levels(bytes.fromhex(event.raw_hex))
+        if levels is None and event.battery_percent is not None:
+            levels = BatteryLevels(lock=event.battery_percent)
+        if levels is not None:
+            changed = self._apply_battery(levels) or changed
         if event.kind in ("locked", "unlocked", "unknown"):
             self.hass.bus.async_fire(
                 f"{DOMAIN}_event",
@@ -206,6 +233,17 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
         if handle is not None and not handle.done():
             handle.cancel()
 
+    @contextlib.asynccontextmanager
+    async def _foreground_operation(self) -> AsyncIterator[None]:
+        """Hold the BLE connection for one operation, ahead of the real-time listen."""
+        self._foreground_operations += 1
+        try:
+            self._preempt_listen()
+            async with self._operation_lock:
+                yield
+        finally:
+            self._foreground_operations -= 1
+
     async def _async_realtime_loop(self) -> None:
         """Hold ONE low-power session open, streaming ff62 state, until stopped.
 
@@ -219,15 +257,18 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
                 continue
             try:
                 async with self._operation_lock:
-                    self._listen_handle = asyncio.ensure_future(
-                        self.client.async_listen_realtime(
-                            self._on_realtime_event, REALTIME_SESSION_SECONDS
+                    # An operation queued behind this loop could not preempt the listen
+                    # (it did not exist yet) and would wait out the whole session.
+                    if not self._foreground_operations:
+                        self._listen_handle = asyncio.ensure_future(
+                            self.client.async_listen_realtime(
+                                self._on_realtime_event, REALTIME_SESSION_SECONDS
+                            )
                         )
-                    )
-                    try:
-                        await self._listen_handle
-                    finally:
-                        self._listen_handle = None
+                        try:
+                            await self._listen_handle
+                        finally:
+                            self._listen_handle = None
             except asyncio.CancelledError:
                 if self._realtime_stop.is_set():
                     raise
@@ -445,9 +486,8 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
         # Preempt any held real-time listen so this read gets the connection; the
         # real-time loop reconnects afterwards. (Earlier this skipped state/settings
         # whenever real-time was on — the actual cause of their staying 'unknown'.)
-        self._preempt_listen()
         try:
-            async with self._operation_lock:
+            async with self._foreground_operation():
                 value = await self._async_read_one(name)
         except asyncio.CancelledError:
             raise
@@ -496,6 +536,97 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
         return await self.client.async_read_pull_spring()
 
     @callback
+    def _apply_battery(self, levels: BatteryLevels) -> bool:
+        """Store the battery levels; a level that was not reported keeps its last value."""
+        changed = False
+        if levels.lock is not None and levels.lock != self._battery_percent:
+            self._battery_percent = levels.lock
+            changed = True
+        if levels.keypad is not None:
+            self._keypad_battery_read_at = self.hass.loop.time()
+            if levels.keypad != self._keypad_battery_percent:
+                self._keypad_battery_percent = levels.keypad
+                changed = True
+        return changed
+
+    @callback
+    def async_track_unlock_entity(self, entity_id: str) -> CALLBACK_TYPE:
+        """Read the battery levels when ``entity_id`` (lock or contact) shows an unlock."""
+
+        @callback
+        def _state_changed(event: Event[EventStateChangedData]) -> None:
+            old, new = event.data["old_state"], event.data["new_state"]
+            # Only a confirmed unlock: not an attempt, a restart or an entity becoming
+            # available again.
+            if (
+                old is not None
+                and new is not None
+                and old.state
+                in (LockState.LOCKED, LockState.UNLOCKING, LockState.OPENING, STATE_OFF)
+                and new.state in (LockState.UNLOCKED, LockState.OPEN, STATE_ON)
+            ):
+                self._async_read_battery_after_unlock(
+                    UNLOCK_PUSH_GRACE_SECONDS if self._realtime_task else 0
+                )
+
+        return async_track_state_change_event(self.hass, entity_id, _state_changed)
+
+    @callback
+    def _async_read_battery_after_unlock(self, delay: float = 0) -> None:
+        """Start one battery read, unless the keypad level is still recent.
+
+        An unlock from the inside leaves the keypad asleep; that read only refreshes
+        the lock level and the next unlock tries again.
+        """
+        if self._unlock_read_running or self._keypad_battery_is_recent():
+            return
+        self._unlock_read_running = True
+        self._entry.async_create_background_task(
+            self.hass, self._async_unlock_read(delay), f"{DOMAIN}_unlock_battery"
+        )
+
+    def _keypad_battery_is_recent(self) -> bool:
+        """Return whether the keypad level was reported within the minimum interval."""
+        read_at = self._keypad_battery_read_at
+        return (
+            read_at is not None
+            and self.hass.loop.time() - read_at < KEYPAD_BATTERY_MIN_INTERVAL_SECONDS
+        )
+
+    async def _async_unlock_read(self, delay: float) -> None:
+        """Run the unlock-triggered battery read."""
+        try:
+            if delay:
+                await asyncio.sleep(delay)
+                if self._keypad_battery_is_recent():
+                    return  # the lock pushed the level in the meantime
+            await self._async_do_read("battery")
+        finally:
+            # Released before the reconciliation pause, so that an unlock at the
+            # keypad during the pause still gets its read.
+            self._unlock_read_running = False
+        await self._async_reconcile_bolt()
+
+    async def async_refresh_battery(self) -> None:
+        """Read only the battery levels, right away.
+
+        The keypad level needs the keypad awake (~45 s after a touch), so this skips
+        the full refresh rotation, which takes minutes.
+        """
+        await self._async_do_read("battery")
+        await self._async_reconcile_bolt()
+
+    async def _async_reconcile_bolt(self) -> None:
+        """Re-read the bolt after a read interrupted the live stream.
+
+        The stream may have missed a lock or unlock meanwhile, and nothing else would
+        correct the bolt position.
+        """
+        if self._realtime_task is not None:
+            await asyncio.sleep(REFRESH_GAP_SECONDS)
+            await self._async_do_read("state")
+
+    @callback
     def _apply_read(self, name: str, value: object) -> bool:
         """Store a read value into local state; return whether it changed."""
         if name == "state":
@@ -504,10 +635,7 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
                 return True
             return False
         if name == "battery":
-            if value != self._battery_percent:
-                self._battery_percent = value
-                return True
-            return False
+            return self._apply_battery(value)
         if name == "credentials":  # list[UserCredential] -> count + per-type tally
             by_type: dict[str, int] = {}
             for cred in value:
@@ -752,8 +880,7 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
         The person must physically present the finger (several times) or tap the
         card at the front-panel sensor. The library driver is not yet live-verified.
         """
-        self._preempt_listen()
-        async with self._operation_lock:
+        async with self._foreground_operation():
             state = self.bluetooth_manager.state
             if not state.reachable:
                 raise AqaraU200BluetoothUnavailableError(
@@ -912,8 +1039,7 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
         keypad panel being awake — ensured before ``action`` runs, and raised as
         :class:`AqaraU200PresenceRequiredError` if it never wakes.
         """
-        self._preempt_listen()
-        async with self._operation_lock:
+        async with self._foreground_operation():
             state = self.bluetooth_manager.state
             if not state.reachable:
                 raise AqaraU200BluetoothUnavailableError(
@@ -959,8 +1085,7 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
         """Run one HA operation at a time for this config entry."""
         # If a real-time listen holds the connection, preempt it so this actuation
         # takes the BLE connection without waiting.
-        self._preempt_listen()
-        async with self._operation_lock:
+        async with self._foreground_operation():
             state = self.bluetooth_manager.state
             if not state.reachable:
                 raise AqaraU200BluetoothUnavailableError(
@@ -1009,6 +1134,7 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
             last_error_type=self._last_error_type,
             is_locked=self._is_locked,
             battery_percent=self._battery_percent,
+            keypad_battery_percent=self._keypad_battery_percent,
             door_type=self._settings.door_type,
             assist_turn=self._settings.assist_turn,
             pull_spring_enabled=self._settings.pull_spring_enabled,
