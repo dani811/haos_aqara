@@ -29,6 +29,7 @@ from homeassistant.const import CONF_ADDRESS, CONF_PASSWORD
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
     CountrySelector,
+    EntityFilterSelectorConfig,
     EntitySelector,
     EntitySelectorConfig,
     NumberSelector,
@@ -424,5 +425,15 @@ class AqaraU200OptionsFlow(OptionsFlow):
                 CONF_UNLOCK_ENTITY,
                 description={"suggested_value": options.get(CONF_UNLOCK_ENTITY)},
             )
-        ] = EntitySelector(EntitySelectorConfig(domain="lock"))
+        ] = EntitySelector(
+            EntitySelectorConfig(
+                filter=[
+                    EntityFilterSelectorConfig(domain="lock"),
+                    EntityFilterSelectorConfig(
+                        domain="binary_sensor",
+                        device_class=["door", "opening", "lock"],
+                    ),
+                ]
+            )
+        )
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))

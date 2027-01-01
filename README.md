@@ -110,7 +110,7 @@ switch** in the integration options or attach the bundled blueprint to it.
 - **Real-time BLE state** — hold one Bluetooth connection open so the lock's own push reports (open/close, key/keypad/manual) arrive instantly, no polling. Costs a little lock battery.
 - **Background poll (hours)** — periodically read battery + settings. `0` = off (on-demand only, via the Refresh button).
 - **Keypad wake switch** — optional. A `switch` (e.g. a fingerbot on the keypad) the integration turns on to wake the sleeping front panel for a presence-gated operation. Leave empty to rely on the bundled blueprint or a manual touch.
-- **Unlock entity** — optional. Another `lock` entity of the same lock (e.g. from Matter). When it reports an unlock, the integration reads the battery levels while the keypad is still awake, which is the only time the lock reports the keypad's own battery. Once the keypad level was read, further unlocks are skipped for 12 h. With real-time BLE state on, such a read interrupts the live connection for about a minute, like any other read.
+- **Unlock entity** — optional. Any entity that shows the door being unlocked or opened: a `lock` from another integration (Matter, HomeKit, …) or a door contact. The integration then reads the battery levels while the keypad is still awake, which is the only time the lock reports the keypad's own battery. This needs no held connection, and once the keypad level was read it pauses for 24 h, so it costs next to no lock battery.
 
 ### Services (target the lock entity)
 

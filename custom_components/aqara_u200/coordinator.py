@@ -10,6 +10,7 @@ from datetime import datetime
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.components.lock import LockState
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -550,7 +551,7 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
 
     @callback
     def async_track_unlock_entity(self, entity_id: str) -> CALLBACK_TYPE:
-        """Read the battery levels whenever ``entity_id`` reports an unlock."""
+        """Read the battery levels when ``entity_id`` (lock or contact) shows an unlock."""
 
         @callback
         def _state_changed(event: Event[EventStateChangedData]) -> None:
@@ -561,8 +562,8 @@ class AqaraU200Coordinator(DataUpdateCoordinator[AqaraU200RuntimeSnapshot]):
                 old is not None
                 and new is not None
                 and old.state
-                in (LockState.LOCKED, LockState.UNLOCKING, LockState.OPENING)
-                and new.state in (LockState.UNLOCKED, LockState.OPEN)
+                in (LockState.LOCKED, LockState.UNLOCKING, LockState.OPENING, STATE_OFF)
+                and new.state in (LockState.UNLOCKED, LockState.OPEN, STATE_ON)
             ):
                 self._async_read_battery_after_unlock(
                     UNLOCK_PUSH_GRACE_SECONDS if self._realtime_task else 0

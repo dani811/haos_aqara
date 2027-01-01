@@ -233,6 +233,20 @@ async def test_realtime_unlock_alone_does_not_interrupt_the_stream(hass) -> None
     assert client.async_read_battery.await_count == 0
 
 
+async def test_door_contact_can_trigger_the_read(hass) -> None:
+    """A door contact works as well as a lock entity."""
+    client = _unlock_client(BatteryLevels(100, 93))
+    coordinator = _coordinator(hass, client)
+    coordinator.async_track_unlock_entity("binary_sensor.door")
+    for state in ("on", "unavailable", "on", "off"):
+        hass.states.async_set("binary_sensor.door", state)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert client.async_read_battery.await_count == 0
+    hass.states.async_set("binary_sensor.door", "on")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert coordinator.data.keypad_battery_percent == 93
+
+
 @pytest.mark.parametrize("operation", ["async_refresh_battery", "async_lock"])
 async def test_queued_operation_is_not_stuck_behind_the_realtime_session(
     hass, operation: str
