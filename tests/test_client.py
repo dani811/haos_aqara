@@ -978,3 +978,43 @@ async def test_read_front_connection_returns_presence() -> None:
 
     assert present is True
     protocol_client.read_front_connection.assert_awaited_once_with()
+
+
+@pytest.mark.parametrize("ltmk", [None, bytes(32)])
+async def test_cloud_credentials_are_only_used_without_a_key(ltmk: bytes | None) -> None:
+    """With a stored key no session may log in to the cloud; the voice pack still may."""
+    manager = Mock()
+    manager.async_get_ble_device.return_value = object()
+    auth = Mock()
+    adapter = AqaraU200BleClientAdapter(
+        Mock(), manager, auth, "device-secret", "EU", ltmk=ltmk
+    )
+    protocol_client = SimpleNamespace(
+        operate=AsyncMock(return_value=SimpleNamespace(observed_locked=True)),
+        read_lock_status=AsyncMock(return_value=SimpleNamespace(locked=True)),
+        listen=AsyncMock(),
+        enrol_credential=AsyncMock(return_value="ok"),
+        change_language=AsyncMock(),
+    )
+    with (
+        patch(
+            "custom_components.aqara_u200.client.establish_connection",
+            new=AsyncMock(
+                side_effect=lambda *_a, **_k: SimpleNamespace(disconnect=AsyncMock())
+            ),
+        ),
+        patch(
+            "custom_components.aqara_u200.client.ProtocolU200Client.from_gatt",
+            return_value=protocol_client,
+        ) as from_gatt,
+    ):
+        await adapter.async_lock()
+        await adapter.async_read_lock_status()
+        await adapter.async_listen_realtime(Mock(), 1)
+        sessions = len(from_gatt.call_args_list)
+        await adapter.async_change_language("de")
+
+    used = [call.kwargs["auth"] for call in from_gatt.call_args_list]
+    assert sessions == 3
+    assert used[:sessions] == [auth if ltmk is None else None] * sessions
+    assert used[sessions:] == [auth]

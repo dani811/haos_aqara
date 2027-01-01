@@ -433,6 +433,17 @@ class AqaraU200BleClientAdapter:
         """Return whether the offline (cloud-cut) session is active."""
         return self._ltmk is not None
 
+    @property
+    def _session_auth(self) -> CloudAuthManager | None:
+        """Return the cloud credentials a BLE session needs: none once the key is known.
+
+        The library logs in whenever it is given credentials, even if it then derives
+        the session from the LTMK. That contacted the cloud after every restart (and
+        made Aqara send a login mail) although cloud-cut sessions do not need it.
+        Changing the voice language still does: it downloads the pack from the cloud.
+        """
+        return None if self._ltmk is not None else self._auth
+
     async def async_enable_offline(self) -> bool:
         """Fetch the LTMK from the cloud once and switch to offline sessions.
 
@@ -553,7 +564,7 @@ class AqaraU200BleClientAdapter:
                 ),
             )
             protocol_client = ProtocolU200Client.from_gatt(
-                auth=self._auth,
+                auth=self._session_auth,
                 gatt_client=bleak_client,
                 device_id=self._device_id,
                 region=self._region,
@@ -645,7 +656,7 @@ class AqaraU200BleClientAdapter:
                 ),
             )
             protocol_client = ProtocolU200Client.from_gatt(
-                auth=self._auth,
+                auth=self._session_auth,
                 gatt_client=bleak_client,
                 device_id=self._device_id,
                 region=self._region,
@@ -1003,7 +1014,7 @@ class AqaraU200BleClientAdapter:
                 ),
             )
             protocol_client = ProtocolU200Client.from_gatt(
-                auth=self._auth,
+                auth=self._session_auth,
                 gatt_client=bleak_client,
                 device_id=self._device_id,
                 region=self._region,
@@ -1071,7 +1082,7 @@ class AqaraU200BleClientAdapter:
                 ),
             )
             protocol_client = ProtocolU200Client.from_gatt(
-                auth=self._auth,
+                auth=self._session_auth,
                 gatt_client=bleak_client,
                 device_id=self._device_id,
                 region=self._region,
