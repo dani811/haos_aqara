@@ -323,6 +323,7 @@ async def test_several_locks_are_offered_for_selection(hass) -> None:
     }
     options = fields[CONF_DEVICE_ID][1].config["options"]
     assert [option["value"] for option in options] == ["matt.a", "matt.b"]
+    assert options[0]["label"] == "Name matt.a (matt.a)"  # names may be identical
     assert fields[CONF_ACCOUNT][0].description == {
         "suggested_value": USER_INPUT[CONF_ACCOUNT]
     }

@@ -402,7 +402,7 @@ class AqaraU200ConfigFlow(ConfigFlow, domain=DOMAIN):
             SelectSelector(
                 SelectSelectorConfig(
                     options=[
-                        SelectOptionDict(value=device_id, label=name)
+                        SelectOptionDict(value=device_id, label=f"{name} ({device_id})")
                         for device_id, name in locks.items()
                     ],
                     custom_value=True,
