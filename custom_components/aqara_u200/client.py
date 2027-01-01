@@ -1,6 +1,7 @@
 """Protocol-independent client boundary and real Aqara U200 adapter."""
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -33,6 +34,8 @@ from aqara_ble import (
 from aqara_ble import (
     U200Client as ProtocolU200Client,
 )
+from aqara_ble.gatt_uuids import CONTROL_WRITE_UUID
+from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from bleak_retry_connector import (
     BleakClientWithServiceCache,
@@ -101,8 +104,64 @@ class LockSettings:
     alert_delay: int | None = None
 
 
-async def _read_battery_pct(client: ProtocolU200Client) -> int | None:
-    return (await client.battery()).battery_percent
+#: GET_BATTERY_INFO (0xde) opcode, as a read reply and as a spontaneous push.
+_BATTERY_INFO_OPCODE = 0xDE
+
+
+@dataclass(slots=True, frozen=True)
+class BatteryLevels:
+    """Charge levels carried by one GET_BATTERY_INFO (0xde) frame."""
+
+    #: None when the frame carries an out-of-range lock level.
+    lock: int | None
+    #: The keypad's own AAA batteries; None while the keypad sleeps.
+    keypad: int | None = None
+
+
+def decode_battery_levels(raw: bytes | None) -> BatteryLevels | None:
+    """Decode a 0xde frame into the lock's and the keypad's battery level.
+
+    The reply is ``de 00 <len:2 LE> <blocks> <crc:2>``; the spontaneous push has
+    the same layout without the ``00`` status byte. ``len`` counts blocks + CRC.
+    Confirmed live 2027-01-01 (one U200)::
+
+        keypad asleep  01 01 64 00 00                     lock 100 %
+        keypad awake   01 01 64 00 00 01 01 00 1a 00 00   lock 100 %, keypad 26 %
+        new AAA cells  01 01 64 00 00 01 01 00 5d 00 00   lock 100 %, keypad 93 %
+
+    The second block is only present while the keypad is awake. Frames that do not
+    match this layout yield None; an out-of-range level yields None for that part.
+    """
+    if not raw or raw[0] != _BATTERY_INFO_OPCODE:
+        return None
+    for start in (2, 1):  # read reply (status byte 00), then push
+        if start == 2 and (len(raw) < 2 or raw[1] != 0x00):
+            continue
+        body = raw[start:]
+        if len(body) >= 2 and int.from_bytes(body[:2], "little") == len(body) - 2:
+            blocks = body[2:-2]
+            break
+    else:
+        return None
+    if len(blocks) < 5 or blocks[:2] != b"\x01\x01":
+        return None
+    lock = blocks[2] if blocks[2] <= 100 else None
+    keypad = None
+    if len(blocks) == 11 and blocks[5:8] == b"\x01\x01\x00" and blocks[8] <= 100:
+        keypad = blocks[8]
+    if lock is None and keypad is None:
+        return None
+    return BatteryLevels(lock=lock, keypad=keypad)
+
+
+async def _read_battery_levels(client: ProtocolU200Client) -> BatteryLevels | None:
+    state = await client.battery()
+    raw = bytes.fromhex(state.raw_hex) if state.raw_hex else None
+    levels = decode_battery_levels(raw)
+    if levels is None and state.battery_percent is not None:
+        # Unknown frame layout: keep the library's own lock-battery decoding.
+        return BatteryLevels(lock=state.battery_percent)
+    return levels
 
 
 async def _read_alert_delay(client: ProtocolU200Client) -> int | None:
@@ -180,8 +239,8 @@ class AqaraU200Client(Protocol):
         """Hold a low-power session open, streaming real-time state changes."""
         ...
 
-    async def async_read_battery(self) -> int | None:
-        """Read the battery percentage over BLE; None if unavailable."""
+    async def async_read_battery(self) -> BatteryLevels | None:
+        """Read the lock and keypad battery levels over BLE; None if unavailable."""
         ...
 
     async def async_read_lock_status(self) -> bool | None:
@@ -524,6 +583,50 @@ class AqaraU200BleClientAdapter:
         """
         return await self._async_operate("listen", listen_after=listen_after)
 
+    async def _async_connect(self, ble_device: BLEDevice) -> BleakClientWithServiceCache:
+        """Connect, recovering once from a stale GATT cache.
+
+        BlueZ can hold an incomplete service list for the lock: the login
+        characteristics resolve, so the handshake succeeds, but every command then
+        fails with "Characteristic … ff61 … was not found". Reconnecting alone keeps
+        using the same list, so drop it and discover the services again.
+        """
+
+        async def _connect(*, use_cache: bool) -> BleakClientWithServiceCache:
+            return await establish_connection(
+                BleakClientWithServiceCache,
+                ble_device,
+                _CONNECTION_NAME,
+                ble_device_callback=lambda: (
+                    self._bluetooth_manager.async_get_ble_device() or ble_device
+                ),
+                use_services_cache=use_cache,
+            )
+
+        client = await _connect(use_cache=True)
+        keep = False
+        try:
+            services = getattr(client, "services", None)
+            keep = services is None or bool(
+                services.get_characteristic(CONTROL_WRITE_UUID)
+            )
+            if keep:
+                return client
+            _LOGGER.debug(
+                "Lock control service missing, rediscovering (found: %s)",
+                ", ".join(service.uuid for service in services),
+            )
+            await client.clear_cache()
+        except BleakError as err:
+            _LOGGER.debug("Lock service inspection failed: %s", err)
+        finally:
+            if not keep:
+                # Best effort: clearing the cache may already have dropped the link.
+                with contextlib.suppress(Exception):
+                    async with asyncio.timeout(_DISCONNECT_TIMEOUT):
+                        await client.disconnect()
+        return await _connect(use_cache=False)
+
     async def async_listen_realtime(
         self, on_event: Callable[[LockEvent], None], seconds: float
     ) -> None:
@@ -544,14 +647,7 @@ class AqaraU200BleClientAdapter:
             )
         bleak_client: BleakClientWithServiceCache | None = None
         try:
-            bleak_client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                _CONNECTION_NAME,
-                ble_device_callback=lambda: (
-                    self._bluetooth_manager.async_get_ble_device() or ble_device
-                ),
-            )
+            bleak_client = await self._async_connect(ble_device)
             protocol_client = ProtocolU200Client.from_gatt(
                 auth=self._auth,
                 gatt_client=bleak_client,
@@ -578,15 +674,16 @@ class AqaraU200BleClientAdapter:
                 except (asyncio.CancelledError, Exception):  # noqa: BLE001
                     pass
 
-    async def async_read_battery(self) -> int | None:
-        """Read the battery percentage over BLE (GET_BATTERY_INFO, 0xde).
+    async def async_read_battery(self) -> BatteryLevels | None:
+        """Read the battery levels over BLE (GET_BATTERY_INFO, 0xde).
 
         Opens one session, sends the confirmed read frame, and returns the decoded
-        percentage (or None if the lock does not answer). Auth failures propagate
+        levels (or None if the lock does not answer). The keypad level is only
+        reported while the keypad is awake. Auth failures propagate
         so the coordinator can trigger reauth; other failures raise
         ``AqaraU200*Error`` so the caller can log and keep the last value.
         """
-        return await self._async_read_retry(_read_battery_pct)
+        return await self._async_read_retry(_read_battery_levels)
 
     async def async_read_lock_status(self) -> bool | None:
         """Read the real bolt position on demand over BLE (LOCK_STATUS, 0x07).
@@ -636,14 +733,7 @@ class AqaraU200BleClientAdapter:
             return None
         bleak_client: BleakClientWithServiceCache | None = None
         try:
-            bleak_client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                _CONNECTION_NAME,
-                ble_device_callback=lambda: (
-                    self._bluetooth_manager.async_get_ble_device() or ble_device
-                ),
-            )
+            bleak_client = await self._async_connect(ble_device)
             protocol_client = ProtocolU200Client.from_gatt(
                 auth=self._auth,
                 gatt_client=bleak_client,
@@ -921,14 +1011,7 @@ class AqaraU200BleClientAdapter:
         bleak_client: BleakClientWithServiceCache | None = None
         started = False
         try:
-            bleak_client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                _CONNECTION_NAME,
-                ble_device_callback=lambda: (
-                    self._bluetooth_manager.async_get_ble_device() or ble_device
-                ),
-            )
+            bleak_client = await self._async_connect(ble_device)
             protocol_client = ProtocolU200Client.from_gatt(
                 auth=self._auth,
                 gatt_client=bleak_client,
@@ -994,14 +1077,7 @@ class AqaraU200BleClientAdapter:
         bleak_client: BleakClientWithServiceCache | None = None
         started = False
         try:
-            bleak_client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                _CONNECTION_NAME,
-                ble_device_callback=lambda: (
-                    self._bluetooth_manager.async_get_ble_device() or ble_device
-                ),
-            )
+            bleak_client = await self._async_connect(ble_device)
             protocol_client = ProtocolU200Client.from_gatt(
                 auth=self._auth,
                 gatt_client=bleak_client,
@@ -1062,14 +1138,7 @@ class AqaraU200BleClientAdapter:
         operation_started = False
         observed_locked: bool | None = None
         try:
-            bleak_client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                _CONNECTION_NAME,
-                ble_device_callback=lambda: (
-                    self._bluetooth_manager.async_get_ble_device() or ble_device
-                ),
-            )
+            bleak_client = await self._async_connect(ble_device)
             protocol_client = ProtocolU200Client.from_gatt(
                 auth=self._auth,
                 gatt_client=bleak_client,
